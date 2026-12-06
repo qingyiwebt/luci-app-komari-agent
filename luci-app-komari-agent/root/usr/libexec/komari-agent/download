@@ -1,0 +1,180 @@
+#!/bin/sh
+
+repository=komari-monitor/komari-agent
+directory=/usr/libexec/komari-agent
+binary="$directory/komari-agent"
+init=/etc/init.d/komari-agent
+lock=/var/lock/komari-agent-download.lock
+result=/var/run/komari-agent-download.result
+
+select_asset() {
+	local DISTRIB_ARCH= architecture
+	[ -r /etc/openwrt_release ] && . /etc/openwrt_release
+
+	case "$DISTRIB_ARCH" in
+		x86_64) architecture=amd64 ;;
+		i386_pentium4) architecture=386 ;;
+		aarch64_*) architecture=arm64 ;;
+		arm_cortex-a5|arm_cortex-a5_*|arm_cortex-a7|arm_cortex-a7_*|arm_cortex-a8|arm_cortex-a8_*|\
+		arm_cortex-a9|arm_cortex-a9_*|arm_cortex-a15|arm_cortex-a15_*) architecture=arm ;;
+		loongarch64_generic) architecture=loong64 ;;
+		*) return 1 ;;
+	esac
+	asset="komari-agent-linux-$architecture"
+}
+
+valid_tag() {
+	[ "${#1}" -le 32 ] || return 1
+	case "$1" in ''|*[!v0-9.]*) return 1 ;; esac
+	printf '%s\n' "$1" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+$'
+}
+
+valid_hash() {
+	[ "${#1}" -eq 64 ] || return 1
+	case "$1" in *[!0-9a-f]*) return 1 ;; esac
+}
+
+managed_target() {
+	local target tag
+	target="$(readlink "$binary")" || return 1
+	case "$target" in komari-agent.*) ;; *) return 1 ;; esac
+	tag="${target#komari-agent.}"
+	valid_tag "${tag%.*}" && valid_hash "${target##*.}" || return 1
+	printf '%s\n' "$target"
+}
+
+status() {
+	local supported=false installed=false download=idle version= target
+
+	select_asset && supported=true
+	if [ -x "$binary" ]; then
+		installed=true
+		if target="$(managed_target)"; then
+			version="${target#komari-agent.}"
+			version="${version%.*}"
+		fi
+	fi
+	if ! flock -n 9; then
+		download=running
+	elif [ -r "$result" ]; then
+		read -r download < "$result"
+		case "$download" in failed|current|restart_failed) ;; *) download=idle ;; esac
+	fi
+	printf '{"supported":%s,"installed":%s,"version":"%s","download":"%s"}\n' \
+		"$supported" "$installed" "$version" "$download"
+}
+
+fail() {
+	echo "$*" >&2
+	logger -t komari-agent "$*"
+	return 1
+}
+
+fetch() {
+	local limit="$1" output="$2" url="$3" error
+	shift 3
+	if ! error="$(curl -q --fail --silent --show-error --location \
+		--proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 \
+		--max-filesize "$limit" "$@" --output "$output" "$url" 2>&1)"; then
+		fail "$error"
+	fi
+}
+
+matches_hash() {
+	printf '%s  %s\n' "$1" "$2" | sha256sum -c - >/dev/null 2>&1
+}
+
+install_binary() {
+	local tag digest hash selected previous
+	printf '%s\n' failed > "$result" || return 1
+	staging="$(mktemp -d "$directory/.download.XXXXXX")" || {
+		fail "Could not create a temporary directory in $directory"
+		return 1
+	}
+	trap 'rm -rf "$staging"' EXIT
+	trap 'exit 1' HUP INT TERM
+
+	fetch 1048576 "$staging/release.json" "https://api.github.com/repos/$repository/releases/latest" \
+		-H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2026-03-10' || return 1
+	tag="$(jsonfilter -i "$staging/release.json" -e '@.tag_name')"
+	digest="$(jsonfilter -i "$staging/release.json" -e "@.assets[@.name=\"$asset\"].digest")"
+	hash="${digest#sha256:}"
+	if ! valid_tag "$tag" || [ "$digest" = "$hash" ] || ! valid_hash "$hash"; then
+		fail "The latest release has no valid version or SHA-256 digest for $asset"
+		return 1
+	fi
+
+	selected="komari-agent.$tag.$hash"
+	previous="$(managed_target)"
+	if [ "$previous" = "$selected" ] && [ -x "$binary" ] && matches_hash "$hash" "$binary"; then
+		printf '%s\n' current > "$result"
+		return
+	fi
+
+	fetch 33554432 "$staging/agent" "https://github.com/$repository/releases/download/$tag/$asset" || return 1
+	if ! matches_hash "$hash" "$staging/agent"; then
+		fail "SHA-256 verification failed for $asset $tag"
+		return 1
+	fi
+	if ! chmod 0755 "$staging/agent" || ! ln -s "$selected" "$staging/current" ||
+		! mv -f "$staging/agent" "$directory/$selected"; then
+		fail "Could not install $asset $tag"
+		return 1
+	fi
+	if ! mv -f "$staging/current" "$binary"; then
+		[ "$previous" = "$selected" ] || rm -f "$directory/$selected"
+		fail "Could not activate $asset $tag"
+		return 1
+	fi
+	if [ -n "$previous" ] && [ "$previous" != "$selected" ]; then
+		rm -f "$directory/$previous"
+	fi
+
+	if ! "$init" reload_running; then
+		printf '%s\n' restart_failed > "$result"
+		fail "Installed Komari Agent $tag, but the running service could not be reloaded"
+		return 1
+	fi
+	rm -f "$result"
+	logger -t komari-agent "Installed Komari Agent $tag ($asset)"
+	return 0
+}
+
+remove_binary() {
+	local previous
+	previous="$(managed_target)"
+	rm -f "$binary" || return 1
+	"$init" stop agent || return 1
+	if [ -n "$previous" ]; then
+		rm -f "$directory/$previous" || return 1
+	fi
+	rm -f "$result"
+}
+
+umask 077
+exec 9>"$lock" || exit 1
+
+case "${1:-}" in
+	status) status; exit ;;
+	''|--background|--remove) ;;
+	*) exit 1 ;;
+esac
+
+if ! flock -n 9; then
+	echo "A Komari Agent download or update is already running." >&2
+	exit 3
+fi
+if [ "$1" = --remove ]; then
+	remove_binary
+	exit "$?"
+fi
+if ! select_asset; then
+	echo "This OpenWrt architecture has no supported upstream binary." >&2
+	exit 2
+fi
+
+if [ "$1" = --background ]; then
+	(install_binary) </dev/null >/dev/null 2>&1 &
+else
+	install_binary
+fi

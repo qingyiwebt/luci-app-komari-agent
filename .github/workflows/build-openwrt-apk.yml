@@ -1,0 +1,94 @@
+name: Build OpenWrt APKs
+
+on:
+  workflow_dispatch:
+    inputs:
+      sdk_target:
+        description: OpenWrt SDK target or architecture tag, such as bcm27xx-bcm2711
+        required: true
+        type: string
+      openwrt_version:
+        description: OpenWrt release that uses APK
+        default: '25.12.6'
+        type: string
+  workflow_call:
+    inputs:
+      sdk_target:
+        required: true
+        type: string
+      openwrt_version:
+        default: '25.12.6'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: APK (${{ inputs.sdk_target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build with the OpenWrt SDK
+        shell: bash
+        env:
+          SDK_TARGET: ${{ inputs.sdk_target }}
+          OPENWRT_VERSION: ${{ inputs.openwrt_version }}
+        run: |
+          if [[ ! "$SDK_TARGET" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+            echo "Use an OpenWrt SDK target or architecture tag, such as bcm27xx-bcm2711."
+            exit 1
+          fi
+          if [[ ! "$OPENWRT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Use an OpenWrt release version such as 25.12.6."
+            exit 1
+          fi
+          image="ghcr.io/openwrt/sdk:$SDK_TARGET-$OPENWRT_VERSION"
+          container="$(docker create \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/source,readonly" \
+            --env SDK_TARGET="$SDK_TARGET" \
+            --entrypoint /bin/bash "$image" -euc '
+              cd /builder
+              cp -R /source/luci-app-komari-agent package/
+              ./scripts/feeds update base packages luci
+              ./scripts/feeds install curl ca-bundle flock jsonfilter cgi-io luci-base
+
+              cat >>.config <<EOF
+          # CONFIG_ALL is not set
+          # CONFIG_ALL_KMODS is not set
+          # CONFIG_ALL_NONSHARED is not set
+          # CONFIG_LUCI_CSSTIDY is not set
+          CONFIG_PACKAGE_luci-app-komari-agent=m
+          EOF
+              make defconfig
+              grep -qx "CONFIG_USE_APK=y" .config
+              grep -qx "CONFIG_PACKAGE_luci-app-komari-agent=m" .config
+              make -j2 package/luci-app-komari-agent/compile V=s
+
+              mkdir /tmp/apks
+              mapfile -t apks < <(find bin -type f -name "luci-app-komari-agent-*.apk")
+              if [ "${#apks[@]}" -ne 1 ]; then
+                printf "Expected one luci-app-komari-agent APK, found %s\n" "${#apks[@]}" >&2
+                exit 1
+              fi
+              apk_name="${apks[0]##*/}"
+              cp "${apks[0]}" "/tmp/apks/${apk_name%.apk}-$SDK_TARGET.apk"
+            ')"
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          docker start --attach "$container"
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$container")" = 0
+          mkdir -p artifacts
+          docker cp "$container:/tmp/apks/." artifacts/
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: luci-app-komari-agent-${{ inputs.openwrt_version }}-${{ inputs.sdk_target }}
+          path: artifacts/luci-app-komari-agent-*.apk
+          if-no-files-found: error
+          overwrite: true

@@ -1,0 +1,101 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "A binary operation is already running."
+msgstr "已有二进制文件操作正在进行。"
+
+msgid "Agent binary"
+msgstr "Agent 二进制"
+
+msgid "Already up to date"
+msgstr "已是最新版本"
+
+msgid "Binary updated. Restart the service to use it."
+msgstr "二进制已更新。请重启服务。"
+
+msgid "Check and update"
+msgstr "检查并更新"
+
+msgid "Checking the release and verifying the binary…"
+msgstr "正在检查版本并校验二进制…"
+
+msgid "Checking status…"
+msgstr "正在查询状态…"
+
+msgid "Connection"
+msgstr "连接配置"
+
+msgid "Download binary"
+msgstr "下载二进制"
+
+msgid "Download or update failed. Retry or check the system log."
+msgstr "下载或更新失败。请重试或查看系统日志。"
+
+msgid "Download the Agent binary first."
+msgstr "请先下载 Agent 二进制。"
+
+msgid "Enable Agent"
+msgstr "启用 Agent"
+
+msgid "Enable the Agent, enter the endpoint and token, and click Save & Apply."
+msgstr "请启用 Agent，填写面板地址和 Token，然后点击保存并应用。"
+
+msgid "Endpoint"
+msgstr "面板地址"
+
+msgid "Enter a token without spaces."
+msgstr "请输入不含空格的 Token。"
+
+msgid "Enter an HTTP or HTTPS URL without credentials, a query or a fragment."
+msgstr "请输入不含凭据、查询参数或片段的 HTTP 或 HTTPS 地址。"
+
+msgid "Installed"
+msgstr "已安装"
+
+msgid "Installed version: %s"
+msgstr "已安装版本 %s"
+
+msgid "Local process"
+msgstr "本机进程"
+
+msgid "Not installed"
+msgstr "未安装"
+
+msgid "Remove binary"
+msgstr "移除二进制"
+
+msgid "Restart"
+msgstr "重启"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Service"
+msgstr "服务"
+
+msgid "Start"
+msgstr "启动"
+
+msgid "Start at boot and apply connection changes to the service."
+msgstr "开机启动 Agent，并在应用连接配置时更新服务。"
+
+msgid "Status unavailable"
+msgstr "无法获取状态"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Stop the Agent and remove its binary?"
+msgstr "停止 Agent 并移除二进制文件？"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "The action failed. Check the system log."
+msgstr "操作失败。请查看系统日志。"
+
+msgid "This OpenWrt architecture has no supported upstream binary."
+msgstr "上游未提供适用于此 OpenWrt 架构的二进制。"
+
+msgid "Token"
+msgstr "Token"

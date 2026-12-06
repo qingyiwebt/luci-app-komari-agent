@@ -1,0 +1,36 @@
+#!/bin/sh
+
+init=/etc/init.d/komari-agent
+directory=/usr/libexec/komari-agent
+
+case "$1:$2" in
+	list:) echo '{"status":{},"download":{},"remove":{},"start":{},"stop":{},"restart":{}}' ;;
+	call:status)
+		running=false
+		"$init" running agent >/dev/null 2>&1 && running=true
+		binary="$("$directory/download" status)" || exit 1
+		printf '{"running":%s,"binary":%s}\n' "$running" "$binary"
+		;;
+	call:download)
+		"$directory/download" --background >/dev/null 2>&1
+		printf '{"code":%d}\n' "$?"
+		;;
+	call:remove)
+		"$directory/download" --remove >/dev/null 2>&1
+		printf '{"code":%d}\n' "$?"
+		;;
+	call:start|call:restart)
+		"$directory/run" check >/dev/null 2>&1
+		code=$?
+		if [ "$code" -eq 0 ]; then
+			"$init" "$2" >/dev/null 2>&1 || code=1
+		fi
+		printf '{"code":%d}\n' "$code"
+		;;
+	call:stop)
+		# Retain the service's config reload trigger when stopping from LuCI.
+		"$init" stop agent >/dev/null 2>&1
+		printf '{"code":%d}\n' "$?"
+		;;
+	*) exit 1 ;;
+esac

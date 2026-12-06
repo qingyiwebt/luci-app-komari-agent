@@ -1,0 +1,72 @@
+name: Release OpenWrt APKs
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openwrt-apk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ !github.event.deleted }}
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk_target: [x86_64, aarch64_generic]
+    uses: ./.github/workflows/build-openwrt-apk.yml
+    with:
+      sdk_target: ${{ matrix.sdk_target }}
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download both APKs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: luci-app-komari-agent-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish APKs for the tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          shopt -s nullglob
+          x86=(artifacts/luci-app-komari-agent-*-x86_64.apk)
+          arm64=(artifacts/luci-app-komari-agent-*-aarch64_generic.apk)
+          if (( ${#x86[@]} != 1 || ${#arm64[@]} != 1 )); then
+            echo "Expected one x86_64 APK and one aarch64_generic APK."
+            exit 1
+          fi
+          apks=("${x86[0]}" "${arm64[0]}")
+
+          if ! release="$(gh release view "$RELEASE_TAG" --json assets,isDraft 2>/dev/null)"; then
+            gh release create "$RELEASE_TAG" "${apks[@]}" --verify-tag --generate-notes
+            exit
+          fi
+
+          missing=()
+          for apk in "${apks[@]}"; do
+            if ! jq -e --arg name "${apk##*/}" 'any(.assets[]; .name == $name)' <<< "$release" >/dev/null; then
+              missing+=("$apk")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            gh release upload "$RELEASE_TAG" "${missing[@]}"
+          fi
+          if jq -e '.isDraft' <<< "$release" >/dev/null; then
+            gh release edit "$RELEASE_TAG" --draft=false
+          fi

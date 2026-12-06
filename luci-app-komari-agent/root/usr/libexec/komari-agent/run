@@ -1,0 +1,41 @@
+#!/bin/sh
+
+. /lib/functions.sh
+
+AGENT_BIN=/usr/libexec/komari-agent/komari-agent
+
+load_agent_config() {
+	local enabled host
+	local NO_EXPORT=1
+
+	[ -x "$AGENT_BIN" ] || return 2
+	config_load komari-agent || return 3
+	config_get_bool enabled main enabled 0
+	[ "$enabled" = 1 ] || return 3
+	config_get agent_endpoint main endpoint
+	config_get agent_token main token
+
+	case "$agent_endpoint" in
+		http://*|https://*) ;;
+		*) return 3 ;;
+	esac
+	host="${agent_endpoint#*://}"
+	host="${host%%[/?#]*}"
+	case "$host" in
+		''|*@*) return 3 ;;
+	esac
+	case "$agent_endpoint" in
+		*[?#\\]*) return 3 ;;
+	esac
+	case "$agent_endpoint$agent_token" in
+		*[[:space:][:cntrl:]]*) return 3 ;;
+	esac
+	[ -n "$agent_token" ] || return 3
+}
+
+load_agent_config || exit "$?"
+[ "$1" != check ] || exit 0
+
+# Keep credentials out of the procd service definition and process arguments.
+AGENT_ENDPOINT="$agent_endpoint" AGENT_TOKEN="$agent_token" \
+	exec "$AGENT_BIN" --disable-auto-update --disable-web-ssh

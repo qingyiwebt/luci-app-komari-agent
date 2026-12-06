@@ -1,0 +1,13 @@
+{
+	"luci-app-komari-agent": {
+		"description": "Manage the Komari Agent service",
+		"read": {
+			"ubus": { "luci.komari-agent": [ "status" ] },
+			"uci": [ "komari-agent" ]
+		},
+		"write": {
+			"ubus": { "luci.komari-agent": [ "download", "remove", "start", "stop", "restart" ] },
+			"uci": [ "komari-agent" ]
+		}
+	}
+}
